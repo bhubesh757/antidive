@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYTHONPATH := brain
 
-.PHONY: test eval demo doctor serve serve-stub mcp build-macos check
+.PHONY: test eval demo doctor serve serve-stub mcp app build-macos check
 
 test:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m unittest discover -s brain/tests -v
@@ -24,8 +24,10 @@ serve-stub:
 mcp:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m antidive_brain.mcp_server
 
-build-macos:
-	cd macos && swift build
+app:
+	./scripts/build_macos_app.sh
+
+build-macos: app
 
 check:
 	./scripts/check.sh

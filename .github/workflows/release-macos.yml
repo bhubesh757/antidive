@@ -1,0 +1,61 @@
+name: CI and macOS Release
+
+on:
+  push:
+    branches: [main, "feat/**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run doctor, compileall, 510 tests, eval gate, and demo
+        run: ./scripts/check.sh
+
+  build-macos-app:
+    runs-on: macos-14
+    needs: python-checks
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Swift toolchain
+        run: swift --version
+      - name: Build & package AntiDive.app (arm64) + SHA256SUMS
+        env:
+          ANTIDIVE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.1.0' }}
+        run: |
+          export ANTIDIVE_VERSION="${ANTIDIVE_VERSION#v}"
+          ./scripts/build_macos_app.sh
+      - name: Upload AntiDive.app release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiDive-macos-arm64
+          path: |
+            macos/build/AntiDive-v*-macos-*.zip
+            macos/build/SHA256SUMS
+
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: build-macos-app
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AntiDive-macos-arm64
+          path: dist
+      - name: Publish GitHub Release with SHA256SUMS
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AntiDive-v*-macos-*.zip
+            dist/SHA256SUMS
+          generate_release_notes: true
