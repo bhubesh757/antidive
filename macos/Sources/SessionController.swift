@@ -63,6 +63,19 @@ final class SessionController: ObservableObject {
     private var hasSessionConsent = false
     private var runTask: Task<Void, Never>?
     private var brainProcess: Process?
+
+    // MARK: Model provider (Gemini via its OpenAI-compatible endpoint)
+    static let geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+    private static let geminiKeyAccount = "gemini_api_key"
+    private let keychain = KeychainStore()
+    @Published private(set) var hasModelKey = false
+    @Published var modelName: String = UserDefaults.standard.string(forKey: "antidive.model_name") ?? "gemini-2.5-flash" {
+        didSet { UserDefaults.standard.set(modelName, forKey: "antidive.model_name") }
+    }
+    /// Hands-free: a dictated goal starts the task as soon as you stop speaking.
+    @Published var handsFreeEnabled: Bool = UserDefaults.standard.bool(forKey: "antidive.hands_free") {
+        didSet { UserDefaults.standard.set(handsFreeEnabled, forKey: "antidive.hands_free") }
+    }
     private var lastExternalApp: NSRunningApplication?
     private var appObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
@@ -71,6 +84,7 @@ final class SessionController: ObservableObject {
     init() {
         customInstructions = UserDefaults.standard.string(forKey: "antidive.custom_instructions") ?? ""
         refreshPermissions()
+        hasModelKey = ((try? keychain.get(account: Self.geminiKeyAccount)) ?? nil)?.isEmpty == false
         voice.onGoalDictated = { [weak self] text in
             self?.applyDictatedGoal(text)
         }
@@ -128,7 +142,7 @@ final class SessionController: ObservableObject {
     }
 
     var setupComplete: Bool {
-        coreSetupComplete && hasMicrophone && hasSpeechRecognition
+        coreSetupComplete
     }
 
     func isGranted(_ permission: AppPermission) -> Bool {
@@ -143,11 +157,11 @@ final class SessionController: ObservableObject {
 
     private var didAutoSetup = false
 
-    /// Runs the setup flow once per launch when something is missing, so a fresh install
-    /// asks for everything it needs without the user hunting through System Settings.
+    /// Runs the core setup flow once per launch when a required permission is missing.
+    /// Voice permissions are requested only when the user starts a voice feature.
     func autoSetupIfNeeded() async {
         refreshPermissions()
-        guard !didAutoSetup, !setupComplete else { return }
+        guard !didAutoSetup, !coreSetupComplete else { return }
         didAutoSetup = true
         await runPermissionSetup()
     }
@@ -159,12 +173,6 @@ final class SessionController: ObservableObject {
         setupInProgress = true
         defer {
             setupInProgress = false
-            refreshPermissions()
-        }
-
-        if !hasMicrophone || !hasSpeechRecognition {
-            statusMessage = "Setup: allow Microphone and Speech Recognition"
-            await voice.requestPermissions()
             refreshPermissions()
         }
 
@@ -238,7 +246,67 @@ final class SessionController: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         goalText = String(trimmed.prefix(500))
-        statusMessage = "Voice goal captured (review, then press Start)"
+        if handsFreeEnabled {
+            statusMessage = "Heard: \(goalText). Starting…"
+            startSession()
+        } else {
+            statusMessage = "Voice goal captured (review, then press Start)"
+        }
+    }
+
+    // MARK: Model key management (the key lives only in Keychain and the brain's environment)
+
+    func saveModelKey(_ rawKey: String) {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        do {
+            try keychain.set(account: Self.geminiKeyAccount, value: key)
+            hasModelKey = true
+            statusMessage = "Gemini key saved. Restarting brain…"
+            restartBrain()
+        } catch {
+            statusMessage = "Could not save key to Keychain"
+        }
+    }
+
+    func removeModelKey() {
+        try? keychain.delete(account: Self.geminiKeyAccount)
+        hasModelKey = false
+        statusMessage = "Gemini key removed (offline mock brain)"
+        restartBrain()
+    }
+
+    func applyModelName() {
+        let trimmed = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        modelName = trimmed.isEmpty ? "gemini-2.5-flash" : trimmed
+        if hasModelKey { restartBrain() }
+    }
+
+    private var desiredAdapter: String { hasModelKey ? "openai_compat" : "mock" }
+
+    private func restartBrain() {
+        guard !isRunning else {
+            statusMessage = "Stop the task first, then the new model applies"
+            return
+        }
+        Task {
+            await stopOwnBrain()
+            if await ensureBrainRunning() {
+                statusMessage = hasModelKey ? "Brain ready (Gemini \(modelName))" : "Brain ready (offline mock)"
+            } else if !statusMessage.hasPrefix("Another") {
+                statusMessage = "Brain failed to start"
+            }
+        }
+    }
+
+    private func stopOwnBrain() async {
+        guard let proc = brainProcess else { return }
+        if proc.isRunning { proc.terminate() }
+        for _ in 0..<20 where proc.isRunning {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        brainProcess = nil
+        try? await Task.sleep(nanoseconds: 200_000_000)  // let the port free up
     }
 
     func shutdown() {
@@ -276,10 +344,18 @@ final class SessionController: ObservableObject {
         }
     }
 
-    /// Starts the bundled `Contents/Resources/run_brain.sh` only when no brain is already listening.
+    /// Makes sure a brain with the configured adapter is listening, starting the bundled
+    /// `Contents/Resources/run_brain.sh` when needed. The Gemini key is read from Keychain and
+    /// passed only through the child's environment (never arguments, files or logs).
     private func ensureBrainRunning() async -> Bool {
-        if let client = try? BrainIPCClient(), (try? await client.health()) != nil {
-            return true
+        if let client = try? BrainIPCClient(), let health = try? await client.health() {
+            if health.adapter == desiredAdapter { return true }
+            if brainProcess != nil {
+                await stopOwnBrain()
+            } else {
+                statusMessage = "Another brain (\(health.adapter ?? "old")) holds port 8765. Quit it, then retry."
+                return false
+            }
         }
         guard let scriptURL = Bundle.main.resourceURL?.appendingPathComponent("run_brain.sh"),
               FileManager.default.isExecutableFile(atPath: scriptURL.path) else {
@@ -287,7 +363,18 @@ final class SessionController: ObservableObject {
         }
         let proc = Process()
         proc.executableURL = scriptURL
-        proc.arguments = ["--mode", "brain", "--adapter", "mock", "--host", "127.0.0.1", "--port", "8765"]
+        var environment = ProcessInfo.processInfo.environment
+        let key = (try? keychain.get(account: Self.geminiKeyAccount)) ?? nil
+        if let key, !key.isEmpty {
+            proc.arguments = ["--mode", "brain", "--adapter", "openai_compat", "--host", "127.0.0.1", "--port", "8765"]
+            environment["ANTIDIVE_BASE_URL"] = Self.geminiBaseURL
+            environment["ANTIDIVE_MODEL"] = modelName
+            environment["ANTIDIVE_API_KEY_ENV"] = "GEMINI_API_KEY"
+            environment["GEMINI_API_KEY"] = key
+        } else {
+            proc.arguments = ["--mode", "brain", "--adapter", "mock", "--host", "127.0.0.1", "--port", "8765"]
+        }
+        proc.environment = environment
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         do {
@@ -298,7 +385,8 @@ final class SessionController: ObservableObject {
         }
         for _ in 0..<15 {
             try? await Task.sleep(nanoseconds: 200_000_000)
-            if let client = try? BrainIPCClient(), (try? await client.health()) != nil {
+            if let client = try? BrainIPCClient(), let health = try? await client.health(),
+               health.adapter == desiredAdapter {
                 return true
             }
         }
@@ -329,7 +417,7 @@ final class SessionController: ObservableObject {
         let activeExecutor = executor
         isRunning = true
         stepCount = 0
-        statusMessage = sessionGuideMode ? "Running (GUIDE only)" : (sessionDryRun ? "Running (dry_run ON)" : "Running (LIVE)")
+        statusMessage = sessionGuideMode ? "Running (GUIDE only)" : (sessionDryRun ? "Running (DRY RUN)" : "Running (DRIVE)")
         screenCapture.resetDiffBaseline()
 
         killSwitch.start { [weak self] in

@@ -175,6 +175,8 @@ struct HealthResponseDTO: Codable, Equatable {
     let service: String
     let default_dry_run: Bool
     let aborted: Bool?
+    /// Which model adapter the brain runs ("mock", "openai_compat", ...). Older brains omit it.
+    let adapter: String?
 }
 
 struct SafetyPolicyDTO: Codable, Equatable {

@@ -86,6 +86,7 @@ def create_server(
     step_handler: Optional[StepHandler] = None,
     policy_path: Path = DEFAULT_POLICY_PATH,
     on_reset: Optional[Callable[[], None]] = None,
+    adapter_name: str = "stub",
 ) -> ThreadingHTTPServer:
     """Create a loopback-only HTTP server exposing /health, /policy, /step, /abort, and /reset."""
     if host not in {"127.0.0.1", "localhost", "::1"}:
@@ -119,6 +120,7 @@ def create_server(
                         "service": "antidive-brain",
                         "default_dry_run": True,
                         "aborted": aborted,
+                        "adapter": adapter_name,
                     },
                 )
                 return
@@ -240,7 +242,9 @@ def run_server(
             with loop_lock:
                 loop.reset()
 
-        server = create_server(host=host, port=port, step_handler=handler, on_reset=reset_loop)
+        server = create_server(
+            host=host, port=port, step_handler=handler, on_reset=reset_loop, adapter_name=adapter_name
+        )
     else:
         server = create_server(host=host, port=port, step_handler=default_stub_handler)
     bound_host, bound_port = server.server_address[:2]

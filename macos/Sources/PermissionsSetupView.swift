@@ -63,7 +63,7 @@ struct PermissionsSetupView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Set up AntiDive")
                 .font(.headline)
-            Text("AntiDive needs these macOS permissions. Press Set Up and turn AntiDive on in each System Settings list that opens.")
+            Text("Screen, Accessibility, and Input Monitoring enable desktop control. Microphone and Speech Recognition stay optional and are requested when you use voice.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
