@@ -1,0 +1,48 @@
+{
+  "version": "1.0",
+  "default_dry_run": true,
+  "max_steps": 15,
+  "action_timeout_ms": 5000,
+  "llm_timeout_ms": 20000,
+  "kill_switch_latency_target_ms": 150,
+  "blocked_roles": [
+    "AXSecureTextField"
+  ],
+  "blocked_apps": [
+    "Keychain Access"
+  ],
+  "blocked_command_patterns": [
+    "rm -rf /",
+    "sudo rm -rf",
+    "curl | sh",
+    "wget | sh",
+    "mkfs"
+  ],
+  "confirm_keywords": [
+    "send",
+    "delete",
+    "remove",
+    "trash",
+    "empty trash",
+    "publish",
+    "post",
+    "submit",
+    "pay",
+    "purchase",
+    "checkout",
+    "transfer",
+    "sudo",
+    "password",
+    "api key",
+    "revoke",
+    "deploy"
+  ],
+  "confirm_apps": [
+    "Mail",
+    "Messages",
+    "Terminal",
+    "iTerm2",
+    "System Settings"
+  ],
+  "allow_overlay_without_confirm": true
+}

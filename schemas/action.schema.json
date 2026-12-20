@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antidive.local/schemas/action.schema.json",
+  "title": "AntiDive Action Command & Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "params", "dry_run", "risk"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "click",
+        "double_click",
+        "right_click",
+        "type_text",
+        "press_key",
+        "scroll",
+        "focus_app",
+        "highlight_overlay",
+        "request_confirmation",
+        "ask_user",
+        "finish"
+      ]
+    },
+    "params": { "type": "object" },
+    "target_id": { "type": ["string", "null"] },
+    "reason": { "type": "string" },
+    "dry_run": { "type": "boolean" },
+    "risk": {
+      "type": "string",
+      "enum": ["allow", "confirm", "block"]
+    }
+  }
+}

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# macOS / Xcode
+.DS_Store
+DerivedData/
+*.xcuserstate
+macos/build/
+
+# Secrets & local runtime data
+.env
+.env.*
+*.key
+*.pem
+traces/
+*.jsonl
+/tmp/antidive/
