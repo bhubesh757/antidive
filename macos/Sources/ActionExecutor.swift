@@ -254,15 +254,24 @@ final class ActionExecutor {
 
     private func postKeyCombo(_ keys: [String]) -> Bool {
         var flags: CGEventFlags = []
+        var modifierCodes: [CGKeyCode] = []
         var keyCode: CGKeyCode?
 
         for raw in keys {
             let key = raw.lowercased()
             switch key {
-            case "cmd", "command": flags.insert(.maskCommand)
-            case "shift": flags.insert(.maskShift)
-            case "opt", "option", "alt": flags.insert(.maskAlternate)
-            case "ctrl", "control": flags.insert(.maskControl)
+            case "cmd", "command":
+                flags.insert(.maskCommand)
+                modifierCodes.append(55)
+            case "shift":
+                flags.insert(.maskShift)
+                modifierCodes.append(56)
+            case "opt", "option", "alt":
+                flags.insert(.maskAlternate)
+                modifierCodes.append(58)
+            case "ctrl", "control":
+                flags.insert(.maskControl)
+                modifierCodes.append(59)
             default:
                 guard let code = mapKeyCode(key) else { return false }
                 keyCode = code
@@ -275,11 +284,40 @@ final class ActionExecutor {
               let up = CGEvent(keyboardEventSource: source, virtualKey: targetCode, keyDown: false) else {
             return false
         }
+
+        // Send explicit modifier key-down transitions, target key, then reverse modifier key-up.
+        var activeFlags: CGEventFlags = []
+        for modCode in modifierCodes {
+            if let modFlag = modifierFlag(for: modCode) {
+                activeFlags.insert(modFlag)
+            }
+            let modDown = CGEvent(keyboardEventSource: source, virtualKey: modCode, keyDown: true)
+            modDown?.flags = activeFlags
+            postTagged(modDown)
+        }
         down.flags = flags
         up.flags = flags
         postTagged(down)
         postTagged(up)
+        for modCode in modifierCodes.reversed() {
+            if let modFlag = modifierFlag(for: modCode) {
+                activeFlags.remove(modFlag)
+            }
+            let modUp = CGEvent(keyboardEventSource: source, virtualKey: modCode, keyDown: false)
+            modUp?.flags = activeFlags
+            postTagged(modUp)
+        }
         return true
+    }
+
+    private func modifierFlag(for keyCode: CGKeyCode) -> CGEventFlags? {
+        switch keyCode {
+        case 55: return .maskCommand
+        case 56: return .maskShift
+        case 58: return .maskAlternate
+        case 59: return .maskControl
+        default: return nil
+        }
     }
 
     private func postScroll(dx: Int32, dy: Int32) {

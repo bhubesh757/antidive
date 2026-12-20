@@ -27,11 +27,13 @@ final class ScreenCaptureService {
     init(
         maxWidthPx: Int = 1280,
         changeThresholdPct: Double = 2.0,
-        outputDirectory: URL = URL(fileURLWithPath: "/tmp/antidive", isDirectory: true)
+        outputDirectory: URL? = nil
     ) {
         self.maxWidthPx = max(1, maxWidthPx)
         self.changeThresholdPct = min(100.0, max(0.0, changeThresholdPct))
         self.outputDirectory = outputDirectory
+            ?? FileManager.default.temporaryDirectory
+                .appendingPathComponent("antidive-\(getuid())", isDirectory: true)
     }
 
     func hasScreenRecordingPermission() -> Bool {

@@ -21,8 +21,8 @@ MACOS_BIN_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 ARCHIVE_NAME="AntiDive-v${VERSION}-macos-${ARCH}.zip"
 
-if ! command -v swift >/dev/null 2>&1 || [[ ! -x /Library/Developer/CommandLineTools/usr/bin/swift && ! -d /Applications/Xcode.app && -z "${DEVELOPER_DIR:-}" ]]; then
-  echo "ERROR: Swift toolchain / macOS SDK not found." >&2
+if ! xcrun --find swift >/dev/null 2>&1; then
+  echo "ERROR: Valid Swift toolchain / macOS SDK not found (xcrun --find swift failed)." >&2
   echo "Run: xcode-select --install" >&2
   echo "Verify: swift --version" >&2
   exit 1

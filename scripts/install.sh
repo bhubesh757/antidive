@@ -40,6 +40,13 @@ fi
 echo "==> Extracting to ${INSTALL_DIR}/AntiDive.app"
 mkdir -p "${INSTALL_DIR}"
 ditto -x -k "${TMP_DIR}/${ARCHIVE}" "${TMP_DIR}/unpacked"
+if [[ -e "${INSTALL_DIR}/AntiDive.app" && "${ANTIDIVE_FORCE:-0}" != "1" ]]; then
+  read -r -p "Replace existing ${INSTALL_DIR}/AntiDive.app? [y/N] " REPLY
+  if [[ ! "${REPLY}" =~ ^[Yy]$ ]]; then
+    echo "Aborted without modifying ${INSTALL_DIR}/AntiDive.app."
+    exit 0
+  fi
+fi
 rm -rf "${INSTALL_DIR}/AntiDive.app"
 mv "${TMP_DIR}/unpacked/AntiDive.app" "${INSTALL_DIR}/AntiDive.app"
 

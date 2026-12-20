@@ -22,10 +22,24 @@ struct AntiDiveApp: App {
         .windowResizability(.contentSize)
 
         MenuBarExtra("AntiDive", systemImage: session.isRunning ? "eye.fill" : "eye.circle") {
-            AntiDiveControlView(session: session)
-                .padding(10)
+            Text("Status: \(session.statusMessage)")
+            Text("Target: \(session.targetAppName)")
+            Divider()
+            Button("Show Control Window") {
+                NSApp?.activate(ignoringOtherApps: true)
+            }
+            if session.isRunning {
+                Button("Stop") { session.stopSession() }
+            } else {
+                Button("Start") { session.startSession() }
+            }
+            Button("Hide Overlay") { session.overlay.hide() }
+            Divider()
+            Button("Quit AntiDive") {
+                session.shutdown()
+                NSApplication.shared.terminate(nil)
+            }
         }
-        .menuBarExtraStyle(.window)
     }
 }
 
@@ -49,6 +63,9 @@ private struct AntiDiveControlView: View {
             }
             Text("Status: \(session.statusMessage)")
                 .font(.caption)
+            Text("Target app: \(session.targetAppName)")
+                .font(.caption2)
+                .foregroundColor(.secondary)
             Text("Last: \(session.lastActionSummary)")
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -61,7 +78,7 @@ private struct AntiDiveControlView: View {
                 .disabled(session.isRunning)
             Toggle("Guide Mode (teach only, never acts)", isOn: $session.guideModeEnabled)
                 .disabled(session.isRunning)
-            Text("Kill switch: double-Esc or move mouse")
+            Text("Kill switch: double-Esc or move mouse (>20 px)")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Divider()
@@ -86,18 +103,25 @@ private struct AntiDiveControlView: View {
                 }
             }
             Divider()
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Accessibility: \(session.axExtractor.hasAccessibilityPermission() ? "Granted" : "Missing")")
-                Text("Screen Recording: \(session.screenCapture.hasScreenRecordingPermission() ? "Granted" : "Missing")")
-                Text("Input Monitoring: \(session.killSwitch.hasInputMonitoringPermission() ? "Granted" : "Missing")")
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Accessibility: \(session.hasAccessibility ? "Granted" : "Missing")")
+                    Text("Screen Recording: \(session.hasScreenRecording ? "Granted" : "Missing")")
+                    Text("Input Monitoring: \(session.hasInputMonitoring ? "Granted" : "Missing")")
+                }
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                Spacer()
+                Button("Refresh") {
+                    session.refreshPermissions()
+                }
+                .controlSize(.small)
             }
-            .font(.caption2)
-            .foregroundColor(.secondary)
             Divider()
             HStack {
                 Spacer()
                 Button("Quit AntiDive") {
-                    session.stopSession()
+                    session.shutdown()
                     NSApplication.shared.terminate(nil)
                 }
                 .keyboardShortcut("q")

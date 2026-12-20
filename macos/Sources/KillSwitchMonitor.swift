@@ -7,9 +7,11 @@ import Foundation
 final class KillSwitchMonitor {
     private let doubleEscWindowSeconds: TimeInterval
     private let mouseMoveThresholdPx: CGFloat
+    private let armGracePeriodSeconds: TimeInterval
     private let lock = NSLock()
 
     private var _isAborted = false
+    private var armedAtTimestamp: TimeInterval = 0
     private var lastEscTimestamp: TimeInterval?
     private var lastMouseLocation: NSPoint?
     private var globalKeyMonitor: Any?
@@ -18,9 +20,14 @@ final class KillSwitchMonitor {
     private var localMouseMonitor: Any?
     private var onAbort: (() -> Void)?
 
-    init(doubleEscWindowSeconds: TimeInterval = 0.45, mouseMoveThresholdPx: CGFloat = 12.0) {
+    init(
+        doubleEscWindowSeconds: TimeInterval = 0.45,
+        mouseMoveThresholdPx: CGFloat = 20.0,
+        armGracePeriodSeconds: TimeInterval = 0.6
+    ) {
         self.doubleEscWindowSeconds = doubleEscWindowSeconds
         self.mouseMoveThresholdPx = mouseMoveThresholdPx
+        self.armGracePeriodSeconds = armGracePeriodSeconds
     }
 
     var isAborted: Bool {
@@ -36,7 +43,14 @@ final class KillSwitchMonitor {
     func reset() {
         lock.lock()
         _isAborted = false
+        armedAtTimestamp = Date().timeIntervalSince1970
         lastEscTimestamp = nil
+        lastMouseLocation = NSEvent.mouseLocation
+        lock.unlock()
+    }
+
+    func reanchorMouse() {
+        lock.lock()
         lastMouseLocation = NSEvent.mouseLocation
         lock.unlock()
     }
@@ -119,10 +133,15 @@ final class KillSwitchMonitor {
     }
 
     private func handleMouseMoved(to location: NSPoint) {
+        let now = Date().timeIntervalSince1970
         var callback: (() -> Void)?
         lock.lock()
         if !_isAborted {
-            if let prev = lastMouseLocation {
+            // Re-anchor during the short post-Start grace period so releasing the click on Start
+            // never immediately aborts the session.
+            if (now - armedAtTimestamp) < armGracePeriodSeconds {
+                lastMouseLocation = location
+            } else if let prev = lastMouseLocation {
                 let dx = location.x - prev.x
                 let dy = location.y - prev.y
                 if hypot(dx, dy) >= mouseMoveThresholdPx {

@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -11,7 +12,11 @@ final class SessionController: ObservableObject {
     @Published var goalText = ""
     @Published var statusMessage = "Idle (dry_run ON)"
     @Published var lastActionSummary = "None"
+    @Published var targetAppName = "None (switch to an app)"
     @Published var stepCount = 0
+    @Published var hasAccessibility = false
+    @Published var hasScreenRecording = false
+    @Published var hasInputMonitoring = false
 
     let axExtractor = AXExtractor()
     let screenCapture = ScreenCaptureService()
@@ -22,6 +27,89 @@ final class SessionController: ObservableObject {
 
     private var hasSessionConsent = false
     private var runTask: Task<Void, Never>?
+    private var brainProcess: Process?
+    private var lastExternalApp: NSRunningApplication?
+    private var appObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
+
+    init() {
+        refreshPermissions()
+        captureCurrentExternalAppIfAny()
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.lastExternalApp = app
+                self?.targetAppName = app.localizedName ?? "Unknown"
+            }
+        }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshPermissions()
+            }
+        }
+    }
+
+    func refreshPermissions() {
+        hasAccessibility = axExtractor.hasAccessibilityPermission()
+        hasScreenRecording = screenCapture.hasScreenRecordingPermission()
+        hasInputMonitoring = killSwitch.hasInputMonitoringPermission()
+    }
+
+    func shutdown() {
+        stopSession()
+        if let proc = brainProcess, proc.isRunning {
+            proc.terminate()
+        }
+        brainProcess = nil
+    }
+
+    private func captureCurrentExternalAppIfAny() {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID {
+            lastExternalApp = front
+            targetAppName = front.localizedName ?? "Unknown"
+        }
+    }
+
+    /// Starts the bundled `Contents/Resources/run_brain.sh` only when no brain is already listening.
+    private func ensureBrainRunning() async -> Bool {
+        if let client = try? BrainIPCClient(), (try? await client.health()) != nil {
+            return true
+        }
+        guard let scriptURL = Bundle.main.resourceURL?.appendingPathComponent("run_brain.sh"),
+              FileManager.default.isExecutableFile(atPath: scriptURL.path) else {
+            return false
+        }
+        let proc = Process()
+        proc.executableURL = scriptURL
+        proc.arguments = ["--mode", "brain", "--adapter", "mock", "--host", "127.0.0.1", "--port", "8765"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            brainProcess = proc
+        } catch {
+            return false
+        }
+        for _ in 0..<15 {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if let client = try? BrainIPCClient(), (try? await client.health()) != nil {
+                return true
+            }
+        }
+        return false
+    }
 
     func startSession() {
         guard !isRunning else { return }
@@ -112,6 +200,10 @@ final class SessionController: ObservableObject {
         }
 
         let client: BrainIPCClient
+        guard await ensureBrainRunning() else {
+            statusMessage = "Brain IPC unavailable (could not start bundled brain)"
+            return
+        }
         do {
             client = try BrainIPCClient()
             _ = try await client.resetSession()
@@ -119,6 +211,9 @@ final class SessionController: ObservableObject {
             statusMessage = "Brain IPC error"
             return
         }
+
+        // Re-anchor mouse once brain startup completes so cursor drift never trips abort early.
+        killSwitch.reanchorMouse()
 
         let policy = try? await client.fetchPolicy()
         let maxSteps = policy?.max_steps ?? 15
@@ -130,7 +225,11 @@ final class SessionController: ObservableObject {
                 return
             }
 
-            let preSnapshot = axExtractor.captureFrontmostSnapshot(dryRun: dryRun || guideMode, goal: goal)
+            let preSnapshot = axExtractor.captureFrontmostSnapshot(
+                targetApp: lastExternalApp,
+                dryRun: dryRun || guideMode,
+                goal: goal
+            )
             let secureRects: [CGRect] = preSnapshot.ax_tree
                 .filter { AntiDiveConstants.blockedRoles.contains($0.role) && $0.bounds.count == 4 }
                 .map { CGRect(x: $0.bounds[0], y: $0.bounds[1], width: $0.bounds[2], height: $0.bounds[3]) }

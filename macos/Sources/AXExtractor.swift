@@ -20,12 +20,22 @@ final class AXExtractor {
     }
 
     func captureFrontmostSnapshot(
+        targetApp: NSRunningApplication? = nil,
         dryRun: Bool = true,
         goal: String? = nil,
         screenDiffPct: Double = 100.0,
         imagePath: String? = nil
     ) -> SnapshotDTO {
-        let app = NSWorkspace.shared.frontmostApplication
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let app: NSRunningApplication?
+        if let targetApp, !targetApp.isTerminated {
+            app = targetApp
+        } else if let frontmost, frontmost.processIdentifier != ownPID {
+            app = frontmost
+        } else {
+            app = nil
+        }
         let appName = app?.localizedName ?? "Unknown"
         let screen = NSScreen.main ?? NSScreen.screens.first
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen?.frame.maxY ?? 900
