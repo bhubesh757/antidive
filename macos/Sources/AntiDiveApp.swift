@@ -72,6 +72,9 @@ private struct AntiDiveControlView: View {
                     .background(session.dryRunEnabled ? Color.green.opacity(0.2) : Color.orange.opacity(0.25))
                     .cornerRadius(4)
             }
+            if !session.setupComplete {
+                PermissionsSetupView(session: session)
+            }
             Text("Status: \(session.statusMessage)")
                 .font(.caption)
             Text("Target app: \(session.targetAppName)")
@@ -168,6 +171,9 @@ private struct AntiDiveControlView: View {
                 }
                 .keyboardShortcut("q")
             }
+        }
+        .task {
+            await session.autoSetupIfNeeded()
         }
     }
 }

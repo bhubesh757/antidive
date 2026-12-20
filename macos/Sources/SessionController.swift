@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -48,6 +49,8 @@ final class SessionController: ObservableObject {
     @Published var hasInputMonitoring = false
     @Published var hasMicrophone = false
     @Published var hasSpeechRecognition = false
+    @Published var setupInProgress = false
+    @Published var needsRelaunch = false
 
     let axExtractor = AXExtractor()
     let screenCapture = ScreenCaptureService()
@@ -107,12 +110,126 @@ final class SessionController: ObservableObject {
     }
 
     func refreshPermissions() {
-        hasAccessibility = axExtractor.hasAccessibilityPermission()
-        hasScreenRecording = screenCapture.hasScreenRecordingPermission()
-        hasInputMonitoring = killSwitch.hasInputMonitoringPermission()
         voice.refreshPermissionStatus()
-        hasMicrophone = voice.hasMicPermission
-        hasSpeechRecognition = voice.hasSpeechPermission
+        // Assign only on change: this runs every second while the setup checklist is visible.
+        func update(_ keyPath: ReferenceWritableKeyPath<SessionController, Bool>, _ value: Bool) {
+            if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+        }
+        update(\.hasAccessibility, axExtractor.hasAccessibilityPermission())
+        update(\.hasScreenRecording, screenCapture.hasScreenRecordingPermission())
+        update(\.hasInputMonitoring, killSwitch.hasInputMonitoringPermission())
+        update(\.hasMicrophone, voice.hasMicPermission)
+        update(\.hasSpeechRecognition, voice.hasSpeechPermission)
+    }
+
+    /// True when every permission a session needs (not the optional voice ones) is granted.
+    var coreSetupComplete: Bool {
+        hasAccessibility && hasScreenRecording && hasInputMonitoring
+    }
+
+    var setupComplete: Bool {
+        coreSetupComplete && hasMicrophone && hasSpeechRecognition
+    }
+
+    func isGranted(_ permission: AppPermission) -> Bool {
+        switch permission {
+        case .accessibility: return hasAccessibility
+        case .screenRecording: return hasScreenRecording
+        case .inputMonitoring: return hasInputMonitoring
+        case .microphone: return hasMicrophone
+        case .speechRecognition: return hasSpeechRecognition
+        }
+    }
+
+    private var didAutoSetup = false
+
+    /// Runs the setup flow once per launch when something is missing, so a fresh install
+    /// asks for everything it needs without the user hunting through System Settings.
+    func autoSetupIfNeeded() async {
+        refreshPermissions()
+        guard !didAutoSetup, !setupComplete else { return }
+        didAutoSetup = true
+        await runPermissionSetup()
+    }
+
+    /// Requests each missing permission in turn using the system prompts. Accessibility is
+    /// detected live; Screen Recording and Input Monitoring only apply after a relaunch.
+    func runPermissionSetup() async {
+        guard !setupInProgress else { return }
+        setupInProgress = true
+        defer {
+            setupInProgress = false
+            refreshPermissions()
+        }
+
+        if !hasMicrophone || !hasSpeechRecognition {
+            statusMessage = "Setup: allow Microphone and Speech Recognition"
+            await voice.requestPermissions()
+            refreshPermissions()
+        }
+
+        if !hasAccessibility {
+            statusMessage = "Setup: turn AntiDive on in Accessibility"
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            _ = await waitForPermission(timeoutSeconds: 120, { $0.hasAccessibility })
+        }
+
+        if !hasInputMonitoring {
+            statusMessage = "Setup: turn AntiDive on in Input Monitoring"
+            _ = CGRequestListenEventAccess()
+            if !(await waitForPermission(timeoutSeconds: 3, { $0.hasInputMonitoring })) {
+                needsRelaunch = true
+            }
+        }
+
+        if !hasScreenRecording {
+            statusMessage = "Setup: turn AntiDive on in Screen Recording"
+            _ = CGRequestScreenCaptureAccess()
+            if !(await waitForPermission(timeoutSeconds: 3, { $0.hasScreenRecording })) {
+                needsRelaunch = true
+            }
+        }
+
+        refreshPermissions()
+        if coreSetupComplete {
+            needsRelaunch = false
+            statusMessage = "Setup complete. Ready."
+        } else if needsRelaunch {
+            statusMessage = "Turn AntiDive on in System Settings, then press Relaunch"
+        } else {
+            statusMessage = "Some permissions are still missing"
+        }
+    }
+
+    private func waitForPermission(
+        timeoutSeconds: Double,
+        _ granted: (SessionController) -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            refreshPermissions()
+            if granted(self) { return true }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        refreshPermissions()
+        return granted(self)
+    }
+
+    /// Restarts AntiDive so Screen Recording / Input Monitoring grants take effect.
+    func relaunch() {
+        let appPath = Bundle.main.bundleURL.path
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", appPath]
+        do {
+            try helper.run()
+        } catch {
+            statusMessage = "Relaunch failed. Quit and reopen AntiDive."
+            return
+        }
+        shutdown()
+        NSApplication.shared.terminate(nil)
     }
 
     /// Dictated text only fills the goal field; the user still presses Start.

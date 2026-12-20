@@ -48,8 +48,16 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
     // MARK: - Permissions (never prompts unless the user starts voice input)
 
     func refreshPermissionStatus() {
-        hasMicPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        hasSpeechPermission = SFSpeechRecognizer.authorizationStatus() == .authorized
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
+        if hasMicPermission != mic { hasMicPermission = mic }
+        if hasSpeechPermission != speech { hasSpeechPermission = speech }
+    }
+
+    /// Asks for microphone, then speech recognition, using the system prompts (setup flow).
+    func requestPermissions() async {
+        hasMicPermission = await Self.requestMic()
+        hasSpeechPermission = await Self.requestSpeech()
     }
 
     nonisolated private static func requestMic() async -> Bool {
