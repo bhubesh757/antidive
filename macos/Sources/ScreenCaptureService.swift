@@ -44,9 +44,11 @@ final class ScreenCaptureService {
     }
 
     /// Capture the active display as a downscaled JPEG and compute diff % vs. the previous frame.
+    /// Paints opaque black boxes over any `redactRects` (e.g. `AXSecureTextField` bounds in global
+    /// top-left logical coordinates) BEFORE computing diff or encoding JPEG.
     /// Skips JPEG encoding/disk write when `!force` and diff is below `changeThresholdPct`.
     /// Returns nil when permission is missing or ScreenCaptureKit is unavailable.
-    func captureLatestFrame(force: Bool = false) async -> CapturedFrame? {
+    func captureLatestFrame(force: Bool = false, redactRects: [CGRect] = []) async -> CapturedFrame? {
         guard hasScreenRecordingPermission() else { return nil }
         #if canImport(ScreenCaptureKit)
         do {
@@ -73,7 +75,14 @@ final class ScreenCaptureService {
             config.height = targetHeight
             config.showsCursor = false
 
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = redactRects.isEmpty
+                ? rawImage
+                : maskSensitiveRects(
+                    in: rawImage,
+                    rects: redactRects,
+                    displayRect: CGRect(x: Double(display.frame.origin.x), y: Double(display.frame.origin.y), width: Double(display.width), height: Double(display.height))
+                )
             let signature = downsampleGrayscaleSignature(image)
             let hasBaseline = previousSignature != nil
             let diffPct = computeDiffPercent(previous: previousSignature, current: signature)
@@ -149,6 +158,40 @@ final class ScreenCaptureService {
             [.posixPermissions: NSNumber(value: 0o700)],
             ofItemAtPath: url.path
         )
+    }
+
+    /// Freefall SECURITY.md pattern: paint opaque black rectangles over password/secure fields
+    /// in every frame BEFORE JPEG encoding so secrets never leave the device in pixels either.
+    private func maskSensitiveRects(in image: CGImage, rects: [CGRect], displayRect: CGRect) -> CGImage {
+        let width = image.width
+        let height = image.height
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+
+        let scaleX = Double(width) / max(1.0, displayRect.width)
+        let scaleY = Double(height) / max(1.0, displayRect.height)
+        for rect in rects {
+            let localX = (rect.minX - displayRect.minX) * scaleX
+            let localTopY = (rect.minY - displayRect.minY) * scaleY
+            let w = rect.width * scaleX
+            let h = rect.height * scaleY
+            // Flip from top-left logical coordinates to CGContext bottom-left coordinates.
+            let flippedY = Double(height) - localTopY - h
+            let maskRect = CGRect(x: localX - 2, y: flippedY - 2, width: w + 4, height: h + 4)
+            ctx.fill(maskRect)
+        }
+        return ctx.makeImage() ?? image
     }
 
     private func downsampleGrayscaleSignature(_ image: CGImage) -> [UInt8] {

@@ -23,7 +23,7 @@ jobs:
         run: ./scripts/check.sh
 
   build-macos-app:
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: python-checks
     steps:
       - uses: actions/checkout@v4

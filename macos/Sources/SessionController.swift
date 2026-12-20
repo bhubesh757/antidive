@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Coordinates a bounded desktop-agent session in the macOS shell:
@@ -5,6 +6,7 @@ import Foundation
 @MainActor
 final class SessionController: ObservableObject {
     @Published var dryRunEnabled = true
+    @Published var guideModeEnabled = false
     @Published var isRunning = false
     @Published var goalText = ""
     @Published var statusMessage = "Idle (dry_run ON)"
@@ -38,14 +40,15 @@ final class SessionController: ObservableObject {
         }
 
         let sessionDryRun = dryRunEnabled
+        let sessionGuideMode = guideModeEnabled
         let activeExecutor = executor
         isRunning = true
         stepCount = 0
-        statusMessage = sessionDryRun ? "Running (dry_run ON)" : "Running (LIVE)"
+        statusMessage = sessionGuideMode ? "Running (GUIDE only)" : (sessionDryRun ? "Running (dry_run ON)" : "Running (LIVE)")
         screenCapture.resetDiffBaseline()
 
         killSwitch.start { [weak self] in
-            if !sessionDryRun {
+            if !sessionDryRun && !sessionGuideMode {
                 // Release held modifiers/mouse synchronously on abort (< 150 ms target)
                 // before hopping to MainActor for UI cleanup.
                 activeExecutor.releaseAllInputs()
@@ -57,7 +60,7 @@ final class SessionController: ObservableObject {
 
         runTask = Task { [weak self] in
             guard let self else { return }
-            await self.runLoop(goal: trimmedGoal, dryRun: sessionDryRun)
+            await self.runLoop(goal: trimmedGoal, dryRun: sessionDryRun, guideMode: sessionGuideMode)
         }
     }
 
@@ -102,7 +105,7 @@ final class SessionController: ObservableObject {
         }
     }
 
-    private func runLoop(goal: String, dryRun: Bool) async {
+    private func runLoop(goal: String, dryRun: Bool, guideMode: Bool) async {
         defer {
             killSwitch.stop()
             isRunning = false
@@ -127,14 +130,25 @@ final class SessionController: ObservableObject {
                 return
             }
 
-            let frame = await screenCapture.captureLatestFrame(force: step == 1)
+            let preSnapshot = axExtractor.captureFrontmostSnapshot(dryRun: dryRun || guideMode, goal: goal)
+            let secureRects: [CGRect] = preSnapshot.ax_tree
+                .filter { AntiDiveConstants.blockedRoles.contains($0.role) && $0.bounds.count == 4 }
+                .map { CGRect(x: $0.bounds[0], y: $0.bounds[1], width: $0.bounds[2], height: $0.bounds[3]) }
+
+            let frame = await screenCapture.captureLatestFrame(force: step == 1, redactRects: secureRects)
             let diffPct = frame?.diffPercent ?? 100.0
             let imagePath = (frame?.didChange ?? false) ? frame?.imagePath : nil
-            let snapshot = axExtractor.captureFrontmostSnapshot(
-                dryRun: dryRun,
+            let snapshot = SnapshotDTO(
+                request_id: preSnapshot.request_id,
+                timestamp_ms: preSnapshot.timestamp_ms,
+                active_app: preSnapshot.active_app,
+                window_title: preSnapshot.window_title,
+                display: preSnapshot.display,
+                screen_diff_pct: min(100.0, max(0.0, diffPct)),
+                image_path: imagePath,
                 goal: goal,
-                screenDiffPct: diffPct,
-                imagePath: imagePath
+                dry_run: dryRun || guideMode,
+                ax_tree: preSnapshot.ax_tree
             )
 
             let command: ActionCommandDTO
@@ -167,6 +181,7 @@ final class SessionController: ObservableObject {
                 display: snapshot.display,
                 axTree: snapshot.ax_tree,
                 dryRunEnabled: dryRun,
+                guideModeEnabled: guideMode,
                 userApproved: approved
             )
 
@@ -177,6 +192,33 @@ final class SessionController: ObservableObject {
             if status == .blocked {
                 statusMessage = "Blocked by safety gate at step \(step)"
                 return
+            }
+            if status == .staleTarget {
+                statusMessage = "Skipped stale target at step \(step)"
+                continue
+            }
+            if status == .guideBlocked {
+                statusMessage = "Guide highlight shown (step \(step))"
+                return
+            }
+            if status == .confirmRequired {
+                approved = approvals.confirmSensitiveAction(command: command, activeApp: snapshot.active_app)
+                if !approved {
+                    statusMessage = "Action denied by user at step \(step)"
+                    return
+                }
+                let retryStatus = executor.execute(
+                    command,
+                    display: snapshot.display,
+                    axTree: snapshot.ax_tree,
+                    dryRunEnabled: dryRun,
+                    guideModeEnabled: guideMode,
+                    userApproved: true
+                )
+                if retryStatus == .aborted || retryStatus == .blocked {
+                    statusMessage = "Stopped after confirmation (\(retryStatus.rawValue))"
+                    return
+                }
             }
             if command.action == "finish" {
                 statusMessage = command.params["summary"]?.stringValue ?? "Finished"

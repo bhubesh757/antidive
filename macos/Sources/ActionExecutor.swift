@@ -5,6 +5,8 @@ import Foundation
 enum ExecutionStatus: String {
     case ok
     case dryRun = "dry_run"
+    case guideBlocked = "guide_blocked"
+    case staleTarget = "stale_target"
     case aborted
     case blocked
     case confirmRequired = "confirm_required"
@@ -29,6 +31,7 @@ final class ActionExecutor {
         display: DisplayInfo,
         axTree: [AXNodeDTO] = [],
         dryRunEnabled: Bool,
+        guideModeEnabled: Bool = false,
         userApproved: Bool = false
     ) -> ExecutionStatus {
         if killSwitch.isAborted {
@@ -55,6 +58,29 @@ final class ActionExecutor {
 
         if command.action == "ask_user" || command.action == "finish" || command.action == "request_confirmation" {
             return .ok
+        }
+
+        // Freefall protocol invariant: Guide mode never acts — client refuses every input action.
+        if guideModeEnabled {
+            if let bounds = resolveBounds(command: command, axTree: axTree) {
+                overlay.showHighlight(bounds: bounds, label: "[GUIDE] \(command.action)", style: "arrow")
+            }
+            return .guideBlocked
+        }
+
+        // Freefall safety/gate.py invariant: typed newlines press Return mid-text and can send messages.
+        if command.action == "type_text",
+           let text = command.params["text"]?.stringValue,
+           (text.contains("\n") || text.contains("\r")),
+           !userApproved {
+            return .confirmRequired
+        }
+
+        // Freefall elements.py invariant: refuse stale_target when a referenced element vanished.
+        if let targetID = command.target_id,
+           ["click", "double_click", "right_click", "type_text"].contains(command.action),
+           !axTree.contains(where: { $0.id == targetID }) {
+            return .staleTarget
         }
 
         // Strict top-level dry-run guard: NEVER construct or emit CGEvent when dry_run is active.

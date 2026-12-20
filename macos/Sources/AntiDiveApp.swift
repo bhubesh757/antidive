@@ -18,6 +18,8 @@ struct AntiDiveApp: App {
                     .disabled(session.isRunning)
                 Toggle("Dry-Run Mode (safe)", isOn: $session.dryRunEnabled)
                     .disabled(session.isRunning)
+                Toggle("Guide Mode (teach only, never acts)", isOn: $session.guideModeEnabled)
+                    .disabled(session.isRunning)
                 Text("Kill switch: double-Esc or move mouse")
                     .font(.caption2)
                     .foregroundColor(.secondary)

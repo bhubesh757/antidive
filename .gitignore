@@ -19,3 +19,6 @@ macos/build/
 traces/
 *.jsonl
 /tmp/antidive/
+
+# Local third-party reference bundle (not committed)
+freefall-skydive/
