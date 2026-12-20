@@ -24,7 +24,13 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
 
     private enum Mode { case idle, dictation, killWord }
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    /// Prefer the Mac's own language (e.g. en-IN), then en-US; pick one with an on-device model.
+    private let recognizer: SFSpeechRecognizer? = {
+        let recognizers = [Locale.current, Locale(identifier: "en-US")].compactMap { SFSpeechRecognizer(locale: $0) }
+        return recognizers.first(where: { $0.supportsOnDeviceRecognition }) ?? recognizers.first
+    }()
+    /// True when macOS has no on-device speech model (Dictation is off); the UI offers a fix.
+    @Published private(set) var needsDictationSetup = false
     private let synthesizer = AVSpeechSynthesizer()
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -70,9 +76,11 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
     /// Returns true when on-device recognition is available and both permissions are granted.
     private func ensureReady() async -> Bool {
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            lastError = "On-device speech recognition is unavailable for English (US). Enable Dictation in System Settings > Keyboard."
+            needsDictationSetup = true
+            lastError = "Voice needs macOS Dictation: turn it on in System Settings > Keyboard > Dictation (it downloads the on-device speech model), then press the mic again."
             return false
         }
+        needsDictationSetup = false
         let mic = await Self.requestMic()
         hasMicPermission = mic
         guard mic else {

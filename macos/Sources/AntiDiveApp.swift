@@ -167,6 +167,15 @@ private struct AntiDiveControlView: View {
                 Text(voiceError)
                     .font(.caption2)
                     .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                if voice.needsDictationSetup {
+                    Button("Open Dictation Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                }
             }
             Picker("Mode", selection: modeBinding) {
                 ForEach(ControlMode.allCases) { mode in

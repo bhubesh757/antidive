@@ -420,7 +420,7 @@ final class SessionController: ObservableObject {
         statusMessage = sessionGuideMode ? "Running (GUIDE only)" : (sessionDryRun ? "Running (DRY RUN)" : "Running (DRIVE)")
         screenCapture.resetDiffBaseline()
 
-        killSwitch.start { [weak self] in
+        killSwitch.start(monitorMouse: !sessionDryRun && !sessionGuideMode) { [weak self] in
             if !sessionDryRun && !sessionGuideMode {
                 // Release held modifiers/mouse synchronously on abort (< 150 ms target)
                 // before hopping to MainActor for UI cleanup.

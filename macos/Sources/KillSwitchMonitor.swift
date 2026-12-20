@@ -69,7 +69,10 @@ final class KillSwitchMonitor {
         lock.unlock()
     }
 
-    func start(onAbort: @escaping () -> Void) {
+    /// `monitorMouse`: physical mouse movement aborts only when AntiDive itself drives the
+    /// mouse/keyboard (live mode). In dry-run/guide nothing is emitted, so the user may move freely;
+    /// double-Esc (and voice "stop") always abort.
+    func start(monitorMouse: Bool = true, onAbort: @escaping () -> Void) {
         stop()
         lock.lock()
         self.onAbort = onAbort
@@ -88,6 +91,7 @@ final class KillSwitchMonitor {
             self?.processKeyEvent(event)
             return event
         }
+        guard monitorMouse else { return }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] event in
             self?.processMouseEvent(event)
         }
