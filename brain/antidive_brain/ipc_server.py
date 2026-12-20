@@ -214,7 +214,7 @@ def create_server(
                 )
 
             body = command.to_dict()
-            body["narration"] = narrate(command)
+            body["narration"] = narrate(command, snapshot)
             self._send_json(200, body)
 
     return ThreadingHTTPServer((host, port), AntiDiveHandler)

@@ -57,11 +57,22 @@ def _key_name(params: dict) -> str:
     return text or "a key"
 
 
-def narrate(command: ActionCommand) -> str:
+def _target_label(command: ActionCommand, snapshot: Any) -> Any:
+    """AX label (never value) of the command's target node, if the snapshot has it."""
+    if snapshot is None or command.target_id is None:
+        return None
+    for node in getattr(snapshot, "ax_tree", ()):
+        if node.id == command.target_id:
+            return node.label
+    return None
+
+
+def narrate(command: ActionCommand, snapshot: Any = None) -> str:
     template = _TEMPLATES.get(command.action, "Working")
     params = command.params
+    label = _clean(params.get("label")) or _clean(_target_label(command, snapshot))
     text = template.format(
-        label=_clean(params.get("label")) or "this element",
+        label=label or "this element",
         app=_clean(params.get("app_name")) or "another app",
         key=_key_name(params) if command.action == "press_key" else "",
     )

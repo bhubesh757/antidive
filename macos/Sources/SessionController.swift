@@ -133,6 +133,24 @@ final class SessionController: ObservableObject {
         brainProcess = nil
     }
 
+    /// Clears everything AntiDive remembers: saved preferences, goal, step history, session
+    /// consent (re-asked on next Start), and the brain's session state via POST /reset.
+    func resetMemory() {
+        if isRunning { stopSession() }
+        customInstructions = ""
+        UserDefaults.standard.removeObject(forKey: "antidive.custom_instructions")
+        goalText = ""
+        lastActionSummary = "None"
+        stepCount = 0
+        hasSessionConsent = false
+        statusMessage = "Memory reset"
+        Task {
+            if let client = try? BrainIPCClient() {
+                _ = try? await client.resetSession()
+            }
+        }
+    }
+
     private func captureCurrentExternalAppIfAny() {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID {

@@ -32,6 +32,19 @@ class NarrationTest(unittest.TestCase):
         self.assertEqual(narrate(cmd("ask_user")), "I need your input")
         self.assertEqual(narrate(cmd("request_confirmation")), "Please confirm this action")
 
+    def test_label_falls_back_to_redacted_ax_node_label(self) -> None:
+        from types import SimpleNamespace
+
+        node = SimpleNamespace(id="n1", label="Reply to bob@corp.com")
+        snap = SimpleNamespace(ax_tree=(node,))
+        target = ActionCommand(action="click", target_id="n1")
+        self.assertEqual(narrate(target, snap), "Clicking Reply to [email]")
+        # Explicit params label still wins; unknown target id keeps the generic text.
+        self.assertEqual(narrate(cmd("click", label="Save"), snap), "Clicking Save")
+        missing = ActionCommand(action="click", target_id="zz")
+        self.assertEqual(narrate(missing, snap), "Clicking this element")
+        self.assertEqual(narrate(target), "Clicking this element")
+
     def test_type_text_never_leaks_text(self) -> None:
         for secret in ("sk-live-ABC123secret", "hunter2"):
             out = narrate(cmd("type_text", text=secret, label=secret))
