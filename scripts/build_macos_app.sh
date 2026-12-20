@@ -84,7 +84,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
-  <true/>
+  <false/>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
@@ -94,6 +94,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# Ad-hoc sign the full bundle so Info.plist and Resources are properly bound (helps TCC persistence).
+codesign --force --deep --sign - "${APP_DIR}"
 
 echo "==> Packaging ${ARCHIVE_NAME} and SHA256SUMS"
 cd "${BUILD_DIR}"
