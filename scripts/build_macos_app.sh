@@ -92,9 +92,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key>
   <string>AntiDive interacts with desktop apps only after user confirmation for sensitive actions.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>AntiDive uses the microphone only when you enable Voice Commands (supports spoken "stop" override).</string>
+  <string>AntiDive listens only while you hold dictation or enable voice stop; audio is processed on-device and never stored.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>AntiDive transcribes your voice commands on-device when available.</string>
+  <string>Speech is recognized on-device to set goals and to stop sessions by voice.</string>
 </dict>
 </plist>
 PLIST

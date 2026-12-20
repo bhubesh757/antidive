@@ -24,14 +24,19 @@ enum ActionSpeed: String, CaseIterable, Identifiable {
 final class SessionController: ObservableObject {
     @Published var dryRunEnabled = true
     @Published var guideModeEnabled = false
-    @Published var speakRepliesEnabled = true
+    @Published var voiceStopEnabled = false
+    @Published var speakStepsEnabled = false {
+        didSet {
+            voice.speechEnabled = speakStepsEnabled
+            if !speakStepsEnabled { voice.stopSpeaking() }
+        }
+    }
     @Published var actionSpeed: ActionSpeed = .balanced
     @Published var customInstructions = "" {
         didSet {
             UserDefaults.standard.set(customInstructions, forKey: "antidive.custom_instructions")
         }
     }
-    @Published var isListening = false
     @Published var isRunning = false
     @Published var goalText = ""
     @Published var statusMessage = "Idle (dry_run ON)"

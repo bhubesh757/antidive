@@ -13,6 +13,7 @@ from .adapters.base import ModelAdapter
 from .adapters.mock_adapter import MockAdapter
 from .agent_loop import AgentLoop
 from .models import ActionCommand, Snapshot, validate_snapshot
+from .narration import narrate
 
 StepHandler = Callable[[Snapshot], ActionCommand]
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB hard cap per snapshot payload
@@ -212,7 +213,9 @@ def create_server(
                     risk=command.risk,
                 )
 
-            self._send_json(200, command.to_dict())
+            body = command.to_dict()
+            body["narration"] = narrate(command)
+            self._send_json(200, body)
 
     return ThreadingHTTPServer((host, port), AntiDiveHandler)
 

@@ -41,7 +41,12 @@ echo "==> Extracting to ${INSTALL_DIR}/AntiDive.app"
 mkdir -p "${INSTALL_DIR}"
 ditto -x -k "${TMP_DIR}/${ARCHIVE}" "${TMP_DIR}/unpacked"
 if [[ -e "${INSTALL_DIR}/AntiDive.app" && "${ANTIDIVE_FORCE:-0}" != "1" ]]; then
-  read -r -p "Replace existing ${INSTALL_DIR}/AntiDive.app? [y/N] " REPLY
+  if [[ -r /dev/tty ]]; then
+    read -r -p "Replace existing ${INSTALL_DIR}/AntiDive.app? [y/N] " REPLY < /dev/tty
+  else
+    echo "ERROR: existing app found and no TTY; re-run with ANTIDIVE_FORCE=1" >&2
+    exit 1
+  fi
   if [[ ! "${REPLY}" =~ ^[Yy]$ ]]; then
     echo "Aborted without modifying ${INSTALL_DIR}/AntiDive.app."
     exit 0

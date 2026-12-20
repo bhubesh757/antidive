@@ -65,6 +65,13 @@ def _contains_any(text: str, terms: Iterable[str]) -> bool:
     return any(term and term.casefold() in folded for term in terms)
 
 
+def _requested_target_id(command: ActionCommand) -> Optional[str]:
+    target_id = command.target_id
+    if not isinstance(target_id, str) or not target_id.strip():
+        target_id = command.params.get("target_id")
+    return target_id.strip() if isinstance(target_id, str) and target_id.strip() else None
+
+
 def _finite_coordinate(value: Any) -> bool:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return False
@@ -95,13 +102,13 @@ def _flatten_strings(value: Any) -> List[str]:
 
 
 def _target_nodes(command: ActionCommand, snapshot: Snapshot):
-    target_id = command.target_id
-    if target_id is None:
-        param_target = command.params.get("target_id")
-        target_id = param_target if isinstance(param_target, str) else None
+    target_id = _requested_target_id(command)
     if target_id is not None:
         node = next((node for node in snapshot.ax_tree if node.id == target_id), None)
-        return [node] if node is not None else []
+        if node is not None:
+            return [node]
+        # A stale id must not hide a coordinate target supplied by a pointer
+        # action; use the coordinate for the safety check below.
 
     # Scroll's dx/dy describe movement. Its optional at:[x,y] is the point
     # being scrolled. Pointer actions can also carry a point/coordinates pair.
@@ -131,6 +138,29 @@ def _target_nodes(command: ActionCommand, snapshot: Snapshot):
     return sorted(hits, key=lambda node: (node.bounds[2] * node.bounds[3], not node.focused))
 
 
+def _scroll_validation_error(command: ActionCommand, snapshot: Snapshot) -> Optional[str]:
+    if command.action != "scroll":
+        return None
+    if not _finite_coordinate(command.params.get("dx")) or not _finite_coordinate(
+        command.params.get("dy")
+    ):
+        return "Scroll dx and dy must be finite numeric values."
+
+    if "at" not in command.params:
+        return None
+    point = command.params["at"]
+    if (
+        not isinstance(point, (list, tuple))
+        or len(point) != 2
+        or not all(_finite_coordinate(value) for value in point)
+    ):
+        return "Scroll at must contain exactly two finite coordinates."
+    x, y = (float(value) for value in point)
+    if not (0 <= x < snapshot.display.width and 0 <= y < snapshot.display.height):
+        return "Scroll at coordinates must be within the active display bounds."
+    return None
+
+
 def classify_action(
     command: ActionCommand,
     snapshot: Snapshot,
@@ -138,7 +168,15 @@ def classify_action(
 ) -> Tuple[str, str]:
     """Return ``(allow|confirm|block, reason)`` for a proposed action."""
     active_policy = _resolved_policy(policy)
+    scroll_error = _scroll_validation_error(command, snapshot)
+    if scroll_error is not None:
+        return "block", scroll_error
     targets = _target_nodes(command, snapshot)
+    requested_target_id = _requested_target_id(command)
+
+    if command.action in _POINTER_ACTIONS and requested_target_id is not None:
+        if not any(node.id == requested_target_id for node in snapshot.ax_tree):
+            return "block", "Pointer action is blocked because its target ID is unresolved."
 
     blocked_roles = {_normal(role) for role in active_policy["blocked_roles"]}
     explicit_target_role = command.params.get("target_role", command.params.get("role"))
@@ -146,14 +184,9 @@ def classify_action(
         return "block", "Action targets a blocked accessibility role."
     if isinstance(explicit_target_role, str) and _normal(explicit_target_role) in blocked_roles:
         return "block", "Action targets a blocked accessibility role."
-    has_explicit_target = bool(
-        (isinstance(command.target_id, str) and command.target_id.strip())
-        or (
-            isinstance(command.params.get("target_id"), str)
-            and command.params["target_id"].strip()
-        )
-    )
-    if command.action == "type_text" and not has_explicit_target:
+    if command.action == "type_text":
+        if requested_target_id is not None and not targets:
+            return "block", "Typing is blocked because its target ID is unresolved."
         if any(node.focused and _normal(node.role) in blocked_roles for node in snapshot.ax_tree):
             return "block", "Typing is blocked while a secure text field is focused."
 

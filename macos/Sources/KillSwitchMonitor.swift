@@ -40,6 +40,20 @@ final class KillSwitchMonitor {
         CGPreflightListenEventAccess()
     }
 
+    /// Voice (or other programmatic) abort. Runs the exact same path as double-Esc:
+    /// sets the abort flag once under the lock, then invokes `onAbort` outside the lock.
+    func triggerAbort() {
+        var callback: (() -> Void)?
+        lock.lock()
+        if !_isAborted {
+            _isAborted = true
+            callback = onAbort
+        }
+        lock.unlock()
+
+        callback?()
+    }
+
     func reset() {
         lock.lock()
         _isAborted = false
@@ -62,7 +76,10 @@ final class KillSwitchMonitor {
         lock.unlock()
         reset()
 
-        let mouseMask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+        let mouseMask: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged,
+            .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+        ]
 
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.processKeyEvent(event)

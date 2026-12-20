@@ -25,6 +25,7 @@
     "params": { "type": "object" },
     "target_id": { "type": ["string", "null"] },
     "reason": { "type": "string" },
+    "narration": { "type": "string", "maxLength": 120 },
     "dry_run": { "type": "boolean" },
     "risk": {
       "type": "string",

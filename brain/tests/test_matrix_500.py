@@ -383,7 +383,8 @@ for _mr in ("allow", "confirm", "block"):
 
 for _i, _act in enumerate(("highlight_overlay", "ask_user", "request_confirmation", "finish", "scroll"), 1):
     def _t(self, act=_act):
-        self.assertEqual(classify_action(ActionCommand(action=act, params={}), _snap())[0], "allow")
+        params = {"dx": 0, "dy": -3} if act == "scroll" else {}
+        self.assertEqual(classify_action(ActionCommand(action=act, params=params), _snap())[0], "allow")
     setattr(SafetyGateMatrixTest, f"test_safe_notes_{_i:02d}_{_act}", _t)
 
 

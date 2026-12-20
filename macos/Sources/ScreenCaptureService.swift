@@ -31,9 +31,9 @@ final class ScreenCaptureService {
     ) {
         self.maxWidthPx = max(1, maxWidthPx)
         self.changeThresholdPct = min(100.0, max(0.0, changeThresholdPct))
+        // Must match the brain's allowed image root (/tmp/antidive); see ensurePrivateDirectory.
         self.outputDirectory = outputDirectory
-            ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent("antidive-\(getuid())", isDirectory: true)
+            ?? URL(fileURLWithPath: "/tmp/antidive", isDirectory: true)
     }
 
     func hasScreenRecordingPermission() -> Bool {
@@ -156,7 +156,14 @@ final class ScreenCaptureService {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: NSNumber(value: 0o700)]
         )
-        try? FileManager.default.setAttributes(
+        // attributesOfItem does not follow a final symlink, so a symlinked dir is detected here.
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let isRealDir = (attrs[.type] as? FileAttributeType) == .typeDirectory
+        let ownerID = (attrs[.ownerAccountID] as? NSNumber)?.uint32Value
+        guard isRealDir, ownerID == UInt32(getuid()) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try FileManager.default.setAttributes(
             [.posixPermissions: NSNumber(value: 0o700)],
             ofItemAtPath: url.path
         )

@@ -166,6 +166,8 @@ struct ActionCommandDTO: Codable, Equatable {
     let reason: String?
     let dry_run: Bool
     let risk: ActionRisk
+    /// Optional short, server-redacted step narration (<=120 chars). Older brains omit it.
+    let narration: String?
 }
 
 struct HealthResponseDTO: Codable, Equatable {
