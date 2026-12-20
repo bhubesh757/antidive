@@ -91,6 +91,10 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <string>AntiDive captures downscaled screen snapshots only while an active session runs.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>AntiDive interacts with desktop apps only after user confirmation for sensitive actions.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>AntiDive uses the microphone only when you enable Voice Commands (supports spoken "stop" override).</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>AntiDive transcribes your voice commands on-device when available.</string>
 </dict>
 </plist>
 PLIST

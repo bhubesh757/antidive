@@ -22,23 +22,33 @@ struct AntiDiveApp: App {
         .windowResizability(.contentSize)
 
         MenuBarExtra("AntiDive", systemImage: session.isRunning ? "eye.fill" : "eye.circle") {
-            Text("Status: \(session.statusMessage)")
-            Text("Target: \(session.targetAppName)")
-            Divider()
-            Button("Show Control Window") {
-                NSApp?.activate(ignoringOtherApps: true)
-            }
-            if session.isRunning {
-                Button("Stop") { session.stopSession() }
-            } else {
-                Button("Start") { session.startSession() }
-            }
-            Button("Hide Overlay") { session.overlay.hide() }
-            Divider()
-            Button("Quit AntiDive") {
-                session.shutdown()
-                NSApplication.shared.terminate(nil)
-            }
+            MenuBarContent(session: session)
+        }
+    }
+}
+
+private struct MenuBarContent: View {
+    @ObservedObject var session: SessionController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text("Status: \(session.statusMessage)")
+        Text("Target: \(session.targetAppName)")
+        Divider()
+        Button("Show Control Window") {
+            openWindow(id: "main")
+            NSApp?.activate(ignoringOtherApps: true)
+        }
+        if session.isRunning {
+            Button("Stop") { session.stopSession() }
+        } else {
+            Button("Start") { session.startSession() }
+        }
+        Button("Hide Overlay") { session.overlay.hide() }
+        Divider()
+        Button("Quit AntiDive") {
+            session.shutdown()
+            NSApplication.shared.terminate(nil)
         }
     }
 }
@@ -70,15 +80,23 @@ private struct AntiDiveControlView: View {
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Divider()
-            TextField("Goal (text instruction)", text: $session.goalText)
-                .textFieldStyle(.roundedBorder)
-                .frame(minWidth: 260)
-                .disabled(session.isRunning)
+            HStack {
+                TextField("Goal (type or press Mic)", text: $session.goalText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 230)
+                    .disabled(session.isRunning)
+                Button(action: { session.toggleVoiceListening() }) {
+                    Image(systemName: session.isListening ? "mic.fill" : "mic")
+                        .foregroundColor(session.isListening ? .red : .primary)
+                }
+                .help(session.isListening ? "Stop listening" : "Speak a command (say 'stop' to abort)")
+            }
             Toggle("Dry-Run Mode (safe)", isOn: $session.dryRunEnabled)
                 .disabled(session.isRunning)
             Toggle("Guide Mode (teach only, never acts)", isOn: $session.guideModeEnabled)
                 .disabled(session.isRunning)
-            Text("Kill switch: double-Esc or move mouse (>20 px)")
+            Toggle("Spoken Replies", isOn: $session.speakRepliesEnabled)
+            Text("Kill switch: double-Esc, say \"stop\", or move mouse (>20 px)")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Divider()
@@ -108,6 +126,8 @@ private struct AntiDiveControlView: View {
                     Text("Accessibility: \(session.hasAccessibility ? "Granted" : "Missing")")
                     Text("Screen Recording: \(session.hasScreenRecording ? "Granted" : "Missing")")
                     Text("Input Monitoring: \(session.hasInputMonitoring ? "Granted" : "Missing")")
+                    Text("Microphone: \(session.hasMicrophone ? "Granted" : "Not requested")")
+                    Text("Speech: \(session.hasSpeechRecognition ? "Granted" : "Not requested")")
                 }
                 .font(.caption2)
                 .foregroundColor(.secondary)

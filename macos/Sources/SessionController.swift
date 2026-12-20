@@ -8,6 +8,8 @@ import Foundation
 final class SessionController: ObservableObject {
     @Published var dryRunEnabled = true
     @Published var guideModeEnabled = false
+    @Published var speakRepliesEnabled = true
+    @Published var isListening = false
     @Published var isRunning = false
     @Published var goalText = ""
     @Published var statusMessage = "Idle (dry_run ON)"
@@ -17,11 +19,14 @@ final class SessionController: ObservableObject {
     @Published var hasAccessibility = false
     @Published var hasScreenRecording = false
     @Published var hasInputMonitoring = false
+    @Published var hasMicrophone = false
+    @Published var hasSpeechRecognition = false
 
     let axExtractor = AXExtractor()
     let screenCapture = ScreenCaptureService()
     let overlay = OverlayWindowController()
     let killSwitch = KillSwitchMonitor()
+    let voice = VoiceCommandService()
     private let approvals = ApprovalDialogController()
     private lazy var executor = ActionExecutor(overlay: overlay, killSwitch: killSwitch)
 
@@ -31,6 +36,7 @@ final class SessionController: ObservableObject {
     private var lastExternalApp: NSRunningApplication?
     private var appObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
 
     init() {
         refreshPermissions()
@@ -58,15 +64,73 @@ final class SessionController: ObservableObject {
                 self?.refreshPermissions()
             }
         }
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.shutdown()
+            }
+        }
     }
 
     func refreshPermissions() {
         hasAccessibility = axExtractor.hasAccessibilityPermission()
         hasScreenRecording = screenCapture.hasScreenRecordingPermission()
         hasInputMonitoring = killSwitch.hasInputMonitoringPermission()
+        hasMicrophone = voice.hasMicrophonePermission()
+        hasSpeechRecognition = voice.hasSpeechPermission()
+    }
+
+    func toggleVoiceListening() {
+        if isListening {
+            voice.stopListening()
+            isListening = false
+            statusMessage = "Voice stopped"
+            return
+        }
+        voice.stopSpeaking()
+        isListening = true
+        statusMessage = "Listening... (say 'stop' anytime)"
+        voice.startListening(
+            onTranscript: { [weak self] transcript, isFinal in
+                guard let self else { return }
+                self.goalText = transcript
+                if isFinal {
+                    self.isListening = false
+                    self.refreshPermissions()
+                    self.statusMessage = "Voice goal captured"
+                    if self.speakRepliesEnabled {
+                        self.voice.speak("Got it. Starting.")
+                    }
+                    if !self.isRunning && !transcript.isEmpty {
+                        self.startSession()
+                    }
+                }
+            },
+            onStopCommand: { [weak self] in
+                guard let self else { return }
+                self.isListening = false
+                self.voice.stopListening()
+                self.stopSession()
+                if self.speakRepliesEnabled {
+                    self.voice.speak("Stopped.")
+                }
+            },
+            onError: { [weak self] message in
+                guard let self else { return }
+                self.isListening = false
+                self.refreshPermissions()
+                self.statusMessage = message
+            }
+        )
     }
 
     func shutdown() {
+        voice.stopListening()
+        voice.stopSpeaking()
+        isListening = false
         stopSession()
         if let proc = brainProcess, proc.isRunning {
             proc.terminate()
@@ -169,6 +233,10 @@ final class SessionController: ObservableObject {
     func checkBrainHealth() {
         Task {
             do {
+                guard await ensureBrainRunning() else {
+                    statusMessage = "Brain unreachable"
+                    return
+                }
                 let client = try BrainIPCClient()
                 let health = try await client.health()
                 statusMessage = "Brain \(health.status) (default_dry_run=\(health.default_dry_run))"
@@ -191,6 +259,24 @@ final class SessionController: ObservableObject {
                 _ = try? await client.sendAbort()
             }
         }
+    }
+
+    /// Live input actions must land in the user's target app, not AntiDive's own window.
+    /// Returns false (with a status message) when no target app is known.
+    private func focusTargetIfNeeded(for action: String, dryRun: Bool, guideMode: Bool) async -> Bool {
+        guard !dryRun, !guideMode else { return true }
+        let inputActions: Set<String> = ["click", "double_click", "right_click", "type_text", "press_key", "scroll"]
+        guard inputActions.contains(action) else { return true }
+        guard let target = lastExternalApp, !target.isTerminated else {
+            statusMessage = "No target app: switch to the app you want AntiDive to control, then Start"
+            return false
+        }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.processIdentifier {
+            target.activate()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            killSwitch.reanchorMouse()
+        }
+        return true
     }
 
     private func runLoop(goal: String, dryRun: Bool, guideMode: Bool) async {
@@ -275,6 +361,9 @@ final class SessionController: ObservableObject {
                 }
             }
 
+            if !(await focusTargetIfNeeded(for: command.action, dryRun: dryRun, guideMode: guideMode)) {
+                return
+            }
             let status = executor.execute(
                 command,
                 display: snapshot.display,
@@ -304,6 +393,9 @@ final class SessionController: ObservableObject {
                 approved = approvals.confirmSensitiveAction(command: command, activeApp: snapshot.active_app)
                 if !approved {
                     statusMessage = "Action denied by user at step \(step)"
+                    return
+                }
+                if !(await focusTargetIfNeeded(for: command.action, dryRun: dryRun, guideMode: guideMode)) {
                     return
                 }
                 let retryStatus = executor.execute(
