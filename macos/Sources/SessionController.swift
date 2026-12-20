@@ -2,6 +2,22 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+enum ActionSpeed: String, CaseIterable, Identifiable {
+    case deliberate = "Deliberate"
+    case balanced = "Balanced"
+    case fast = "Fast"
+
+    var id: String { rawValue }
+
+    var settleDelayNanoseconds: UInt64 {
+        switch self {
+        case .deliberate: return 800_000_000
+        case .balanced: return 250_000_000
+        case .fast: return 80_000_000
+        }
+    }
+}
+
 /// Coordinates a bounded desktop-agent session in the macOS shell:
 /// capture -> AX prune -> IPC /step -> approval UI -> dry-run/live executor -> kill switch.
 @MainActor
@@ -9,6 +25,12 @@ final class SessionController: ObservableObject {
     @Published var dryRunEnabled = true
     @Published var guideModeEnabled = false
     @Published var speakRepliesEnabled = true
+    @Published var actionSpeed: ActionSpeed = .balanced
+    @Published var customInstructions = "" {
+        didSet {
+            UserDefaults.standard.set(customInstructions, forKey: "antidive.custom_instructions")
+        }
+    }
     @Published var isListening = false
     @Published var isRunning = false
     @Published var goalText = ""
@@ -26,7 +48,7 @@ final class SessionController: ObservableObject {
     let screenCapture = ScreenCaptureService()
     let overlay = OverlayWindowController()
     let killSwitch = KillSwitchMonitor()
-    let voice = VoiceCommandService()
+    let voice = VoiceController()
     private let approvals = ApprovalDialogController()
     private lazy var executor = ActionExecutor(overlay: overlay, killSwitch: killSwitch)
 
@@ -39,7 +61,11 @@ final class SessionController: ObservableObject {
     private var terminateObserver: NSObjectProtocol?
 
     init() {
+        customInstructions = UserDefaults.standard.string(forKey: "antidive.custom_instructions") ?? ""
         refreshPermissions()
+        voice.onGoalDictated = { [weak self] text in
+            self?.applyDictatedGoal(text)
+        }
         captureCurrentExternalAppIfAny()
         appObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -79,58 +105,22 @@ final class SessionController: ObservableObject {
         hasAccessibility = axExtractor.hasAccessibilityPermission()
         hasScreenRecording = screenCapture.hasScreenRecordingPermission()
         hasInputMonitoring = killSwitch.hasInputMonitoringPermission()
-        hasMicrophone = voice.hasMicrophonePermission()
-        hasSpeechRecognition = voice.hasSpeechPermission()
+        voice.refreshPermissionStatus()
+        hasMicrophone = voice.hasMicPermission
+        hasSpeechRecognition = voice.hasSpeechPermission
     }
 
-    func toggleVoiceListening() {
-        if isListening {
-            voice.stopListening()
-            isListening = false
-            statusMessage = "Voice stopped"
-            return
-        }
-        voice.stopSpeaking()
-        isListening = true
-        statusMessage = "Listening... (say 'stop' anytime)"
-        voice.startListening(
-            onTranscript: { [weak self] transcript, isFinal in
-                guard let self else { return }
-                self.goalText = transcript
-                if isFinal {
-                    self.isListening = false
-                    self.refreshPermissions()
-                    self.statusMessage = "Voice goal captured"
-                    if self.speakRepliesEnabled {
-                        self.voice.speak("Got it. Starting.")
-                    }
-                    if !self.isRunning && !transcript.isEmpty {
-                        self.startSession()
-                    }
-                }
-            },
-            onStopCommand: { [weak self] in
-                guard let self else { return }
-                self.isListening = false
-                self.voice.stopListening()
-                self.stopSession()
-                if self.speakRepliesEnabled {
-                    self.voice.speak("Stopped.")
-                }
-            },
-            onError: { [weak self] message in
-                guard let self else { return }
-                self.isListening = false
-                self.refreshPermissions()
-                self.statusMessage = message
-            }
-        )
+    /// Dictated text only fills the goal field; the user still presses Start.
+    private func applyDictatedGoal(_ text: String) {
+        guard !isRunning else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        goalText = String(trimmed.prefix(500))
+        statusMessage = "Voice goal captured (review, then press Start)"
     }
 
     func shutdown() {
-        voice.stopListening()
-        voice.stopSpeaking()
-        isListening = false
+        voice.stopAll()
         stopSession()
         if let proc = brainProcess, proc.isRunning {
             proc.terminate()
@@ -193,6 +183,9 @@ final class SessionController: ObservableObject {
 
         let sessionDryRun = dryRunEnabled
         let sessionGuideMode = guideModeEnabled
+        let sessionSpeed = actionSpeed
+        let trimmedPrefs = customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveGoal = trimmedPrefs.isEmpty ? trimmedGoal : "\(trimmedGoal)\n[User preferences: \(trimmedPrefs)]"
         let activeExecutor = executor
         isRunning = true
         stepCount = 0
@@ -210,9 +203,16 @@ final class SessionController: ObservableObject {
             }
         }
 
+        if voiceStopEnabled {
+            // Additive safety: voice "stop" takes the exact double-Esc abort path.
+            voice.startKillWordListening { [weak self] in
+                self?.killSwitch.triggerAbort()
+            }
+        }
+
         runTask = Task { [weak self] in
             guard let self else { return }
-            await self.runLoop(goal: trimmedGoal, dryRun: sessionDryRun, guideMode: sessionGuideMode)
+            await self.runLoop(goal: effectiveGoal, dryRun: sessionDryRun, guideMode: sessionGuideMode, speed: sessionSpeed)
         }
     }
 
@@ -220,6 +220,7 @@ final class SessionController: ObservableObject {
         runTask?.cancel()
         runTask = nil
         killSwitch.stop()
+        voice.stopAll()
         overlay.hide()
         isRunning = false
         statusMessage = "Stopped"
@@ -250,6 +251,7 @@ final class SessionController: ObservableObject {
         runTask?.cancel()
         runTask = nil
         killSwitch.stop()
+        voice.stopAll()
         overlay.hide()
         isRunning = false
         statusMessage = "Aborted by kill switch"
@@ -279,9 +281,10 @@ final class SessionController: ObservableObject {
         return true
     }
 
-    private func runLoop(goal: String, dryRun: Bool, guideMode: Bool) async {
+    private func runLoop(goal: String, dryRun: Bool, guideMode: Bool, speed: ActionSpeed) async {
         defer {
             killSwitch.stop()
+            voice.stopListening()
             isRunning = false
         }
 
@@ -351,6 +354,12 @@ final class SessionController: ObservableObject {
 
             stepCount = step
             lastActionSummary = "Step \(step): \(command.action) (\(command.risk.rawValue))"
+
+            // Speak only the brain's redacted narration, never reason/params/AX text.
+            if speakStepsEnabled, let narration = command.narration?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !narration.isEmpty {
+                voice.speak(String(narration.prefix(120)))
+            }
 
             var approved = false
             if command.risk == .confirm || command.action == "request_confirmation" {
@@ -434,7 +443,7 @@ final class SessionController: ObservableObject {
                 noDiffStreak = 0
             }
 
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: speed.settleDelayNanoseconds)
         }
 
         statusMessage = "Stopped: reached max_steps (\(maxSteps))"

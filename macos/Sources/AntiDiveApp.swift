@@ -15,7 +15,7 @@ struct AntiDiveApp: App {
 
     var body: some Scene {
         Window("AntiDive", id: "main") {
-            AntiDiveControlView(session: session)
+            AntiDiveControlView(session: session, voice: session.voice)
                 .frame(minWidth: 360, idealWidth: 400, minHeight: 320)
                 .padding(16)
         }
@@ -55,6 +55,7 @@ private struct MenuBarContent: View {
 
 private struct AntiDiveControlView: View {
     @ObservedObject var session: SessionController
+    @ObservedObject var voice: VoiceController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -85,18 +86,36 @@ private struct AntiDiveControlView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 230)
                     .disabled(session.isRunning)
-                Button(action: { session.toggleVoiceListening() }) {
-                    Image(systemName: session.isListening ? "mic.fill" : "mic")
-                        .foregroundColor(session.isListening ? .red : .primary)
+                Button(action: {
+                    if voice.isDictating { voice.stopDictation() } else { voice.startDictation() }
+                }) {
+                    Image(systemName: voice.isDictating ? "mic.fill" : "mic")
+                        .foregroundColor(voice.isDictating ? .red : .primary)
                 }
-                .help(session.isListening ? "Stop listening" : "Speak a command (say 'stop' to abort)")
+                .disabled(session.isRunning)
+                .help(voice.isDictating ? "Stop dictating" : "Dictate goal (on-device)")
+            }
+            if voice.isDictating {
+                Text(voice.transcript.isEmpty ? "Listening..." : voice.transcript)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            if let voiceError = voice.lastError {
+                Text(voiceError)
+                    .font(.caption2)
+                    .foregroundColor(.red)
             }
             Toggle("Dry-Run Mode (safe)", isOn: $session.dryRunEnabled)
                 .disabled(session.isRunning)
             Toggle("Guide Mode (teach only, never acts)", isOn: $session.guideModeEnabled)
                 .disabled(session.isRunning)
-            Toggle("Spoken Replies", isOn: $session.speakRepliesEnabled)
-            Text("Kill switch: double-Esc, say \"stop\", or move mouse (>20 px)")
+            Toggle("Voice stop (say \"stop\")", isOn: $session.voiceStopEnabled)
+                .disabled(session.isRunning)
+            Toggle("Speak steps", isOn: $session.speakStepsEnabled)
+                .disabled(session.isRunning)
+            Text(session.voiceStopEnabled
+                 ? "Kill switch: double-Esc, say \"stop\", or move mouse (>20 px)"
+                 : "Kill switch: double-Esc or move mouse (>20 px)")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Divider()
@@ -126,8 +145,8 @@ private struct AntiDiveControlView: View {
                     Text("Accessibility: \(session.hasAccessibility ? "Granted" : "Missing")")
                     Text("Screen Recording: \(session.hasScreenRecording ? "Granted" : "Missing")")
                     Text("Input Monitoring: \(session.hasInputMonitoring ? "Granted" : "Missing")")
-                    Text("Microphone: \(session.hasMicrophone ? "Granted" : "Not requested")")
-                    Text("Speech: \(session.hasSpeechRecognition ? "Granted" : "Not requested")")
+                    Text("Microphone: \(session.hasMicrophone ? "Granted" : "Not granted")")
+                    Text("Speech: \(session.hasSpeechRecognition ? "Granted" : "Not granted")")
                 }
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -139,6 +158,9 @@ private struct AntiDiveControlView: View {
             }
             Divider()
             HStack {
+                Button("Reset Memory") {
+                    session.resetMemory()
+                }
                 Spacer()
                 Button("Quit AntiDive") {
                     session.shutdown()
