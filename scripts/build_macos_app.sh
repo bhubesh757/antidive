@@ -100,7 +100,14 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc sign the full bundle so Info.plist and Resources are properly bound (helps TCC persistence).
-codesign --force --deep --sign - "${APP_DIR}"
+# Sign with a stable identity when one is configured (Developer ID for releases, or a local
+# self-signed "AntiDive Local Signing" cert). Ad-hoc ("-") signatures change identity on every
+# build, which makes macOS silently drop Accessibility/Screen Recording/Input Monitoring grants.
+SIGN_IDENTITY="${ANTIDIVE_SIGN_IDENTITY:--}"
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+  echo "WARNING: ad-hoc signing; macOS privacy permissions will reset on every build." >&2
+fi
+codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}"
 
 echo "==> Packaging ${ARCHIVE_NAME} and SHA256SUMS"
 cd "${BUILD_DIR}"
